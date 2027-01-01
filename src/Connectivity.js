@@ -72,13 +72,12 @@ export function decodeEdgebreaker( reader ) {
 
 	// Symbols, start faces and attribute seams are stored one after the other.
 
-	const data = reader.data;
-	let symbolPos, contexts = null, valences;
+	let symbols = null, contexts = null;
 
 	if ( method === 0 ) {
 
 		const size = reader.varint();
-		symbolPos = reader.skip( size ) * 8;
+		symbols = readSymbols( reader.data, reader.skip( size ), numSymbols );
 
 	}
 
@@ -90,7 +89,6 @@ export function decodeEdgebreaker( reader ) {
 	if ( method === 2 ) {
 
 		contexts = [];
-		valences = new Int32Array( maxVertices );
 
 		for ( let i = 0; i < 6; i ++ ) {
 
@@ -104,13 +102,66 @@ export function decodeEdgebreaker( reader ) {
 
 	// Faces.
 
-	const vertices = new Int32Array( numFaces * 3 ).fill( - 1 );
-	const opposite = new Int32Array( numFaces * 3 ).fill( - 1 );
-	const leftmost = new Int32Array( maxVertices ).fill( - 1 );
-	const isBoundary = new Uint8Array( maxVertices ).fill( 1 );
+	const table = {
+		vertices: new Int32Array( numFaces * 3 ).fill( - 1 ),
+		opposite: new Int32Array( numFaces * 3 ).fill( - 1 ),
+		leftmost: new Int32Array( maxVertices ).fill( - 1 ),
+		numVertices: 0,
+		traversals: []
+	};
 
-	const stack = new Int32Array( numSymbols + numSplits + 1 );
+	const isBoundary = new Uint8Array( maxVertices ).fill( 1 );
 	const unused = [];
+	const active = decodeFaces( table, isBoundary, unused, symbols, contexts, splitCorners, numSymbols );
+
+	closeHoles( table, isBoundary, active, startFaceBits( active.length ), numSymbols * 3 );
+
+	if ( numAttributeTables === 0 ) {
+
+		table.numVertices = removeUnusedVertices( table, unused );
+		return { index: table.vertices, numPoints: table.numVertices, table, attributeTables: [] };
+
+	}
+
+	return { table, ...decodeSeams( table, isBoundary, seamBits, unused.length > 0 ) };
+
+}
+
+// Symbols take one bit for C and three for the rest.
+function readSymbols( data, start, count ) {
+
+	const symbols = new Uint8Array( count );
+	let pos = start * 8;
+
+	for ( let i = 0; i < count; i ++ ) {
+
+		const byte = pos >>> 3;
+		const bits = ( data[ byte ] | data[ byte + 1 ] << 8 ) >>> ( pos & 7 );
+
+		if ( bits & 1 ) {
+
+			symbols[ i ] = ( bits >>> 1 & 3 ) + 1;
+			pos += 3;
+
+		} else {
+
+			pos ++;
+
+		}
+
+	}
+
+	return symbols;
+
+}
+
+// Adds one face per symbol. Returns the edges that are still active at the end.
+function decodeFaces( table, isBoundary, unused, symbols, contexts, splitCorners, numSymbols ) {
+
+	const { vertices, opposite, leftmost } = table;
+	const maxVertices = leftmost.length;
+	const valences = new Int32Array( contexts !== null ? maxVertices : 0 );
+	const stack = new Int32Array( numSymbols + 1 );
 
 	let stackSize = 0;
 	let numVertices = 0;
@@ -121,25 +172,8 @@ export function decodeEdgebreaker( reader ) {
 
 		let symbol = E; // valence coding always starts with E
 
-		if ( contexts === null ) {
-
-			symbol = data[ symbolPos >>> 3 ] >>> ( symbolPos & 7 ) & 1;
-			symbolPos ++;
-
-			if ( symbol === 1 ) {
-
-				symbol += ( data[ symbolPos >>> 3 ] | data[ ( symbolPos >>> 3 ) + 1 ] << 8 ) >>> ( symbolPos & 7 ) & 3;
-				symbolPos += 2;
-
-			}
-
-		} else if ( context !== null ) {
-
-			symbol = context.symbols[ -- context.count ];
-
-		}
-
-		let a = - 1;
+		if ( symbols !== null ) symbol = symbols[ i ];
+		else if ( context !== null ) symbol = context.symbols[ -- context.count ];
 
 		if ( symbol === E ) {
 
@@ -160,7 +194,7 @@ export function decodeEdgebreaker( reader ) {
 
 			if ( stackSize === 0 ) fail();
 
-			a = stack[ stackSize - 1 ];
+			let a = stack[ stackSize - 1 ];
 			let b = a;
 
 			if ( symbol === S ) {
@@ -225,18 +259,7 @@ export function decodeEdgebreaker( reader ) {
 				if ( contexts !== null ) valences[ aPrevious ] += valences[ merged ];
 				leftmost[ aPrevious ] = leftmost[ merged ];
 
-				let c = first;
-
-				do {
-
-					vertices[ c ] = aPrevious;
-					c = opposite[ next( c ) ];
-					if ( c < 0 ) break;
-					c = next( c );
-					if ( c === first ) fail();
-
-				} while ( true );
-
+				replaceVertex( table, first, aPrevious );
 				leftmost[ merged ] = - 1;
 				unused.push( merged );
 
@@ -283,9 +306,33 @@ export function decodeEdgebreaker( reader ) {
 
 	}
 
-	// Start faces close the holes left by the remaining active edges.
+	table.numVertices = numVertices;
+	return stack.subarray( 0, stackSize );
 
-	const startFaces = startFaceBits( stackSize );
+}
+
+// Assigns a vertex to all the corners to the left of `first`, included.
+function replaceVertex( { vertices, opposite }, first, vertex ) {
+
+	let c = first;
+
+	do {
+
+		vertices[ c ] = vertex;
+		c = opposite[ next( c ) ];
+		if ( c < 0 ) return;
+		c = next( c );
+
+	} while ( c !== first );
+
+	fail();
+
+}
+
+// Start faces close the holes left by the remaining active edges.
+function closeHoles( table, isBoundary, active, startFaces, corner ) {
+
+	const { vertices, opposite, leftmost } = table;
 
 	for ( let i = 0; i < startFaces.length; i ++ ) {
 
@@ -293,7 +340,7 @@ export function decodeEdgebreaker( reader ) {
 
 		if ( corner === vertices.length ) fail();
 
-		const a = stack[ stackSize - 1 - i ];
+		const a = active[ active.length - 1 - i ];
 		const v2 = vertices[ next( a ) ];
 		const b = next( leftmost[ v2 ] );
 		const v0 = vertices[ next( b ) ];
@@ -320,17 +367,6 @@ export function decodeEdgebreaker( reader ) {
 	}
 
 	if ( corner !== vertices.length ) fail();
-
-	const table = { vertices, opposite, leftmost, numVertices, traversals: [] };
-
-	if ( numAttributeTables === 0 ) {
-
-		table.numVertices = removeUnusedVertices( table, unused );
-		return { index: vertices, numPoints: table.numVertices, table, attributeTables: [] };
-
-	}
-
-	return { table, ...decodeSeams( table, isBoundary, seamBits, unused.length > 0 ) };
 
 }
 

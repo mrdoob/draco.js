@@ -98,6 +98,7 @@ class AnsStream {
 		while ( bytes -- > 0 ) state = state << 8 | data[ -- this.pos ];
 
 		this.state = state + base;
+		if ( this.state >= base * 256 ) fail();
 
 	}
 

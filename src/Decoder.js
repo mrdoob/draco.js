@@ -71,7 +71,7 @@ export function decodeMesh( data ) {
 			group.table = isPerCorner ? mesh.attributeTables[ id ] : mesh.table;
 			group.traversal = reader.u8();
 
-			if ( group.table === undefined || group.traversal > 1 ) fail();
+			if ( group.table === undefined || group.traversal > ( isPerCorner ? 0 : 1 ) ) fail();
 
 		}
 
@@ -88,7 +88,7 @@ export function decodeMesh( data ) {
 				type: reader.u8(),
 				dataType: reader.u8(),
 				itemSize: reader.u8(),
-				normalized: reader.u8(),
+				normalized: reader.u8() > 0,
 				uniqueId: reader.varint(),
 				encoding: 0,
 				values: null, // in encoded order
@@ -97,7 +97,7 @@ export function decodeMesh( data ) {
 				scale: 0
 			};
 
-			if ( attribute.itemSize === 0 || _sizes[ attribute.dataType ] === undefined ) fail();
+			if ( attribute.type > 4 || attribute.itemSize === 0 || _sizes[ attribute.dataType ] === undefined ) fail();
 
 			group.attributes.push( attribute );
 			attributes.push( attribute );
@@ -197,6 +197,8 @@ function decodeValues( reader, attribute, count, mesh ) {
 	const prediction = reader.i8();
 	const hasPrediction = prediction !== - 2;
 
+	if ( prediction < - 2 || prediction > 6 ) fail();
+
 	// Corrections wrap around the value range, or the octahedron for normals.
 	if ( hasPrediction && reader.i8() !== ( isNormal ? 3 : 1 ) ) fail( 'Unsupported prediction transform.' );
 
@@ -233,8 +235,11 @@ function decodeValues( reader, attribute, count, mesh ) {
 
 	if ( isNormal ) {
 
-		const center = reader.i32() >> 1;
-		reader.i32(); // the center again
+		const maxValue = reader.i32();
+		reader.i32(); // the center, which follows from the maximum value
+		if ( maxValue < 3 || maxValue % 2 === 0 ) fail();
+
+		const center = ( 1 << 31 - Math.clz32( maxValue ) ) - 1;
 
 		if ( mesh !== null && prediction !== 6 ) mesh = null;
 		decodeNormals( values, center, mesh, mesh !== null ? openBits( reader )( count ) : null );
