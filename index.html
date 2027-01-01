@@ -372,6 +372,9 @@ function parseGLTF(gltfLoader, data) {
 }
 
 async function initLoaders() {
+  // The first frames compile the shaders, which would delay the first import.
+  for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+
   // "load" only downloads the decoder; the cold first decode does the rest.
   let t0 = performance.now();
   const jsMod = await import('./build/DRACOLoader.min.js');

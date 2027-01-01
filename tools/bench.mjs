@@ -12,8 +12,7 @@
 // the fully decoded geometry (face indices + every attribute's per-point values,
 // exactly what DRACOLoader emits). The hash lets a run assert the result is
 // byte-identical to a saved baseline so an optimization can't silently change
-// output. The .glb samples embed Draco buffers but need glTF parsing, so the
-// harness uses the pure .drc files only.
+// output. Every Draco buffer embedded in the .glb samples is decoded too.
 
 import fs from 'fs';
 import path from 'path';

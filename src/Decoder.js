@@ -84,11 +84,17 @@ export function decodeMesh( data ) {
 
 		for ( let i = 0; i < count; i ++ ) {
 
+			const type = reader.u8();
+			const dataType = reader.u8();
+			const itemSize = reader.u8();
+			reader.skip( 1 ); // normalized flag, three.js doesn't use it
+
+			if ( type > 4 || itemSize === 0 || _sizes[ dataType ] === undefined ) fail();
+
 			const attribute = {
-				type: reader.u8(),
-				dataType: reader.u8(),
-				itemSize: reader.u8(),
-				normalized: reader.u8() > 0,
+				type,
+				dataType,
+				itemSize,
 				uniqueId: reader.varint(),
 				encoding: 0,
 				values: null, // in encoded order
@@ -96,8 +102,6 @@ export function decodeMesh( data ) {
 				min: null,
 				scale: 0
 			};
-
-			if ( attribute.type > 4 || attribute.itemSize === 0 || _sizes[ attribute.dataType ] === undefined ) fail();
 
 			group.attributes.push( attribute );
 			attributes.push( attribute );

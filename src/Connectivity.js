@@ -77,6 +77,7 @@ export function decodeEdgebreaker( reader ) {
 	if ( method === 0 ) {
 
 		const size = reader.varint();
+		if ( numSymbols > size * 8 ) fail();
 		symbols = readSymbols( reader.data, reader.skip( size ), numSymbols );
 
 	}
@@ -88,6 +89,7 @@ export function decodeEdgebreaker( reader ) {
 
 	if ( method === 2 ) {
 
+		let remaining = numSymbols - 1;
 		contexts = [];
 
 		for ( let i = 0; i < 6; i ++ ) {
@@ -95,8 +97,11 @@ export function decodeEdgebreaker( reader ) {
 			const count = reader.varint();
 			if ( count > numFaces ) fail();
 			contexts.push( { symbols: decodeSymbols( reader, count, 1 ), count } );
+			remaining -= count;
 
 		}
+
+		if ( remaining > 0 ) fail();
 
 	}
 

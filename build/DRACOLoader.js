@@ -360,6 +360,7 @@ function decodeEdgebreaker( reader ) {
 	if ( method === 0 ) {
 
 		const size = reader.varint();
+		if ( numSymbols > size * 8 ) fail();
 		symbols = readSymbols( reader.data, reader.skip( size ), numSymbols );
 
 	}
@@ -371,6 +372,7 @@ function decodeEdgebreaker( reader ) {
 
 	if ( method === 2 ) {
 
+		let remaining = numSymbols - 1;
 		contexts = [];
 
 		for ( let i = 0; i < 6; i ++ ) {
@@ -378,8 +380,11 @@ function decodeEdgebreaker( reader ) {
 			const count = reader.varint();
 			if ( count > numFaces ) fail();
 			contexts.push( { symbols: decodeSymbols( reader, count, 1 ), count } );
+			remaining -= count;
 
 		}
+
+		if ( remaining > 0 ) fail();
 
 	}
 
@@ -1371,8 +1376,8 @@ function decodeNormals( values, center, mesh, flips ) {
 
 }
 
-// Adds up the normals of the faces around every value, weighted by area. They are
-// exact, as positions are integers.
+// Adds up the normals of the faces around every value, weighted by area. Exact
+// for positions of up to 25 bits, above that the sums are rounded.
 function computeNormals( mesh ) {
 
 	const { entries } = mesh.order;
@@ -1727,11 +1732,17 @@ function decodeMesh( data ) {
 
 		for ( let i = 0; i < count; i ++ ) {
 
+			const type = reader.u8();
+			const dataType = reader.u8();
+			const itemSize = reader.u8();
+			reader.skip( 1 ); // normalized flag, three.js doesn't use it
+
+			if ( type > 4 || itemSize === 0 || _sizes[ dataType ] === undefined ) fail();
+
 			const attribute = {
-				type: reader.u8(),
-				dataType: reader.u8(),
-				itemSize: reader.u8(),
-				normalized: reader.u8() > 0,
+				type,
+				dataType,
+				itemSize,
 				uniqueId: reader.varint(),
 				encoding: 0,
 				values: null, // in encoded order
@@ -1739,8 +1750,6 @@ function decodeMesh( data ) {
 				min: null,
 				scale: 0
 			};
-
-			if ( attribute.type > 4 || attribute.itemSize === 0 || _sizes[ attribute.dataType ] === undefined ) fail();
 
 			group.attributes.push( attribute );
 			attributes.push( attribute );

@@ -411,8 +411,8 @@ export function decodeNormals( values, center, mesh, flips ) {
 
 }
 
-// Adds up the normals of the faces around every value, weighted by area. They are
-// exact, as positions are integers.
+// Adds up the normals of the faces around every value, weighted by area. Exact
+// for positions of up to 25 bits, above that the sums are rounded.
 function computeNormals( mesh ) {
 
 	const { entries } = mesh.order;
