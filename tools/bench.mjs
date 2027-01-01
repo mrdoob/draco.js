@@ -1,7 +1,7 @@
 // tools/bench.mjs
 //
 // Headless decode benchmark + correctness-regression harness for the pure-JS
-// Draco decoder. The core decoder (src/compression/Decode.js) has no `three`
+// Draco decoder. The core decoder (src/Decoder.js) has no `three`
 // dependency, so it runs directly in Node without installing anything.
 //
 //   node tools/bench.mjs           # time decode + check output vs baseline
@@ -12,18 +12,14 @@
 // the fully decoded geometry (face indices + every attribute's per-point values,
 // exactly what DRACOLoader emits). The hash lets a run assert the result is
 // byte-identical to a saved baseline so an optimization can't silently change
-// output. The .glb samples embed Draco buffers but need glTF parsing, so the
-// harness uses the pure .drc files only.
+// output. Every Draco buffer embedded in the .glb samples is decoded too.
 
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { performance } from 'perf_hooks';
-import { DecoderBuffer } from '../src/core/DecoderBuffer.js';
-import { Decoder } from '../src/compression/Decode.js';
-import { AttributeArrays } from '../src/attributes/PointAttribute.js';
-import { EncodedGeometryType } from '../src/compression/config/CompressionShared.js';
+import { decodeMesh, extractAttribute } from '../src/Decoder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -87,34 +83,30 @@ function readSample(name) {
   return buffers;
 }
 
-// Decode one buffer into a Mesh/PointCloud. The encoded input is only read, so
-// the same Uint8Array can be reused across iterations with a fresh buffer view.
-// The source decoder now retains portable records. Include original-value
-// materialization in this historical core-decode benchmark so deferred work is
-// not silently excluded. Public loader benchmarks additionally include mapping
-// to point order and requested output types.
-function materialize(geom) {
-  geom._materializedAttributes = [];
-  for (let i = 0; i < geom.numAttributes(); i++) {
-    const att = geom.attribute(i);
-    geom._materializedAttributes.push(att.extractTo(AttributeArrays[att.dataType] || Float64Array, att.size, null));
-  }
-  return geom;
+// Decode one buffer and extract every attribute, like DRACOLoader does. The
+// input is only read, so it can be reused across iterations.
+function decode(u8) {
+  const mesh = decodeMesh(u8);
+  for (const att of mesh.attributes) extractAttribute(att, mesh.numPoints, Float32Array);
+  return mesh;
 }
 
-function decode(u8) {
-  const db = new DecoderBuffer();
-  db.init(u8, u8.length);
-  const type = Decoder.getEncodedGeometryType(db);
-  const decoder = new Decoder();
-  if (type === EncodedGeometryType.TRIANGULAR_MESH) {
-    const r = decoder.decodeMeshFromBuffer(db);
-    if (!r.ok) throw new Error(r.message);
-    return { geom: materialize(r.mesh), isMesh: true };
+// Copy the indices and attributes out of the WASM heap, like DRACOLoader does.
+function extractWASM(module, decoder, mesh) {
+  const indexBytes = mesh.num_faces() * 12;
+  let ptr = module._malloc(indexBytes);
+  decoder.GetTrianglesUInt32Array(mesh, indexBytes, ptr);
+  new Uint32Array(module.HEAPF32.buffer, ptr, indexBytes / 4).slice();
+  module._free(ptr);
+
+  for (let i = 0; i < mesh.num_attributes(); i++) {
+    const att = decoder.GetAttribute(mesh, i);
+    const bytes = mesh.num_points() * att.num_components() * 4;
+    ptr = module._malloc(bytes);
+    decoder.GetAttributeDataArrayForAllPoints(mesh, att, module.DT_FLOAT32, bytes, ptr);
+    new Float32Array(module.HEAPF32.buffer, ptr, bytes / 4).slice();
+    module._free(ptr);
   }
-  const r = decoder.decodePointCloudFromBuffer(db);
-  if (!r.ok) throw new Error(r.message);
-  return { geom: materialize(r.pointCloud), isMesh: false };
 }
 
 // Decode one buffer with the draco3d WASM reference, then free the WASM-side
@@ -127,6 +119,7 @@ function decodeWASM(module, decoder, u8) {
   if (type === module.TRIANGULAR_MESH) {
     geom = new module.Mesh();
     decoder.DecodeBufferToMesh(buffer, geom);
+    extractWASM(module, decoder, geom);
   } else {
     geom = new module.PointCloud();
     decoder.DecodeBufferToPointCloud(buffer, geom);
@@ -138,36 +131,17 @@ function decodeWASM(module, decoder, u8) {
 // Hash the complete decoded result. Values go through a Float64Array, which
 // exactly represents the FLOAT32 / INT32 attribute values, so an identical
 // decode always yields an identical digest.
-function hashGeometry(geom, isMesh) {
+function hashGeometry({ index, numPoints, attributes }) {
   const h = crypto.createHash('sha256');
-  const numPoints = geom.numPoints();
-  const numAttributes = geom.numAttributes();
-  const numFaces = isMesh ? geom.numFaces() : 0;
-  h.update(Buffer.from(Int32Array.from([isMesh ? 1 : 0, numFaces, numPoints, numAttributes]).buffer));
+  h.update(Buffer.from(Int32Array.from([1, index.length / 3, numPoints, attributes.length]).buffer));
+  h.update(Buffer.from(index.buffer, index.byteOffset, index.byteLength));
 
-  if (isMesh) {
-    const faces = new Int32Array(numFaces * 3);
-    for (let i = 0; i < numFaces; i++) {
-      const f = geom.face(i);
-      faces[i * 3] = f[0];
-      faces[i * 3 + 1] = f[1];
-      faces[i * 3 + 2] = f[2];
-    }
-    h.update(Buffer.from(faces.buffer));
-  }
-
-  for (let a = 0; a < numAttributes; a++) {
-    const att = geom.attribute(a);
-    const nc = att ? att.numComponents : 0;
-    const hasBuf = att && att.values !== null;
-    // Hash structural metadata always (so a present->absent change is caught),
-    // then the per-point values when the attribute is actually backed by data.
+  for (const att of attributes) {
     h.update(Buffer.from(Int32Array.from([
-      att ? att.uniqueId : -1, att ? att.attributeType : -1, nc, hasBuf ? 1 : 0,
+      att.uniqueId, att.type, att.itemSize, att.values !== null ? 1 : 0,
     ]).buffer));
-    if (!hasBuf) continue;
-    const vals = att.extractTo(Float64Array, numPoints);
-    h.update(Buffer.from(vals.buffer));
+    if (att.values === null) continue;
+    h.update(Buffer.from(extractAttribute(att, numPoints, Float64Array).buffer));
   }
   return h.digest('hex');
 }
@@ -205,9 +179,9 @@ async function main() {
     for (const u8 of buffers) {
       let last;
       for (let i = 0; i < 25; i++) last = decode(u8);
-      h.update(hashGeometry(last.geom, last.isMesh));
-      const f = last.isMesh ? last.geom.numFaces() : 0;
-      const pts = last.geom.numPoints();
+      h.update(hashGeometry(last));
+      const f = last.index.length / 3;
+      const pts = last.numPoints;
       nf += f;
       np += pts;
       if (f === 0 && pts === 0) empty++;

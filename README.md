@@ -10,17 +10,17 @@ JavaScript.
 
 Why a JS port instead of the official WASM build?
 
-- **Small** — ~18 KB gzipped (55 KB minified), vs ~100 KB gzipped for the
-  `draco3d` WASM decoder + glue (~5× smaller).
+- **Small** — ~8 KB gzipped (18 KB minified), vs ~100 KB gzipped for the
+  `draco3d` WASM decoder + glue (~13× smaller).
 - **Simple to ship** — one ES module. No `.wasm` fetch, no worker/glue setup,
   no cross-origin or CSP headaches.
-- **Fast** — within ~1.0–1.4× of the WASM decoder on substantial meshes, and
-  effectively at parity on the largest, with byte-for-byte identical output.
+- **Fast** — on par with the WASM decoder or faster once warmed up, with
+  byte-for-byte identical output.
 
-You trade decode speed for a much smaller, simpler loader. This pays
-off most on pages with a single model, where the decoder is a one-time cost that
-isn't amortized across many meshes — the model often **displays sooner**
-end-to-end because the network savings outweigh the extra decode time.
+The first decode on a page is where WASM can still be ahead: JavaScript starts
+out unoptimized, so it takes about 0.8–1.5× as long as starting up and running
+the WASM decoder. The smaller download usually makes up for it, so the model
+often **displays sooner** end-to-end.
 
 ## Status
 
@@ -29,6 +29,10 @@ exporters produce. Older bitstreams (< 2.2) are rejected with an error.
 
 Not implemented:
 
+- **Deprecated encodings** that Draco's encoder no longer produces: predictive
+  EdgeBreaker, (unconstrained) multi-parallelogram and the original texture
+  coordinate prediction, and non-canonicalized octahedral normals. These are
+  rejected with an error.
 - **Point-cloud decoding** (sequential and KD-tree) — only triangle meshes are
   decoded.
 - **Metadata content** — geometry metadata is parsed (so metadata-bearing files
@@ -58,8 +62,9 @@ const geometry = await new DRACOLoader().loadAsync( 'model.drc' ); // BufferGeom
 
 ## Credits
 
-- Decoder logic is a port of [Google Draco](https://github.com/google/draco)
-  (Apache-2.0); it mirrors the original C++ file structure.
+- Decoder logic is based on [Google Draco](https://github.com/google/draco)
+  (Apache-2.0), restructured into a few flat modules: `Reader` (bytes and entropy
+  coding), `Connectivity`, `Traversal`, `Predictions` and `Decoder`.
 - `DRACOLoader.js` follows the API of three.js's
   [`DRACOLoader`](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/DRACOLoader.js)
   (MIT) so it drops into `GLTFLoader` unchanged.
