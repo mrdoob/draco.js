@@ -11,14 +11,14 @@ JavaScript.
 Why a JS port instead of the official WASM build?
 
 - **Small** — ~8 KB gzipped (18 KB minified), vs ~100 KB gzipped for the
-  `draco3d` WASM decoder + glue (~12× smaller).
+  `draco3d` WASM decoder + glue (~13× smaller).
 - **Simple to ship** — one ES module. No `.wasm` fetch, no worker/glue setup,
   no cross-origin or CSP headaches.
 - **Fast** — on par with the WASM decoder or faster once warmed up, with
   byte-for-byte identical output.
 
 The first decode on a page is where WASM can still be ahead: JavaScript starts
-out unoptimized, so it takes about 0.9–1.5× as long as starting up and running
+out unoptimized, so it takes about 0.8–1.5× as long as starting up and running
 the WASM decoder. The smaller download usually makes up for it, so the model
 often **displays sooner** end-to-end.
 
