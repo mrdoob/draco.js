@@ -8,7 +8,7 @@
   "scripts": {
     "build": "rollup -c",
     "bench": "node tools/bench.mjs",
-    "verify": "node tools/verify-wasm.mjs",
+    "verify": "node tools/verify-wasm.mjs && node tools/verify-types.mjs",
     "start": "npx http-server -p 8080 -c-1"
   },
   "dependencies": {

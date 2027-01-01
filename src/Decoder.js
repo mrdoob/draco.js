@@ -87,7 +87,7 @@ export function decodeMesh( data ) {
 			const type = reader.u8();
 			const dataType = reader.u8();
 			const itemSize = reader.u8();
-			reader.skip( 1 ); // normalized flag, three.js doesn't use it
+			const isNormalized = reader.u8() !== 0;
 
 			if ( type > 4 || itemSize === 0 || _sizes[ dataType ] === undefined ) fail();
 
@@ -95,6 +95,7 @@ export function decodeMesh( data ) {
 				type,
 				dataType,
 				itemSize,
+				isNormalized,
 				uniqueId: reader.varint(),
 				encoding: 0,
 				values: null, // in encoded order
@@ -307,6 +308,37 @@ function toSigned( values ) {
 // Returns the values of an attribute for every point, as the requested type. The
 // math is rounded to 32 bit floats at every step to match the reference decoder.
 export function extractAttribute( attribute, numPoints, OutputArray ) {
+
+	const isFloat = attribute.dataType >= FLOAT32;
+
+	if ( attribute.isNormalized === false || isFloat === ( OutputArray === Float32Array ) ) return extract( attribute, numPoints, OutputArray );
+
+	// The integers of normalized attributes stand for the range 0 to 1, or -1 to 1
+	// if they are signed, so they are scaled when they are converted from or to floats.
+
+	const values = extract( attribute, numPoints, Float32Array );
+	const IntegerArray = isFloat ? OutputArray : _arrays[ attribute.dataType ];
+	if ( IntegerArray === undefined ) return values;
+
+	const bits = IntegerArray.BYTES_PER_ELEMENT * 8;
+	const maxValue = 2 ** ( new IntegerArray( [ - 1 ] )[ 0 ] < 0 ? bits - 1 : bits ) - 1;
+
+	if ( isFloat === false ) {
+
+		for ( let i = 0; i < values.length; i ++ ) values[ i ] /= fround( maxValue );
+
+		return values;
+
+	}
+
+	const output = new OutputArray( values.length );
+	for ( let i = 0; i < values.length; i ++ ) output[ i ] = Math.floor( values[ i ] * maxValue + 0.5 );
+
+	return output;
+
+}
+
+function extract( attribute, numPoints, OutputArray ) {
 
 	const { encoding, itemSize, map, min, scale } = attribute;
 	const output = new OutputArray( numPoints * itemSize );
