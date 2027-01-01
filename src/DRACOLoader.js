@@ -80,6 +80,11 @@ class DRACOLoader extends Loader {
 		loader.setRequestHeader( this.requestHeader );
 		loader.setWithCredentials( this.withCredentials );
 
+		// Assigned directly because the setters only exist since r188.
+
+		loader.priority = this.priority;
+		loader.cache = this.cache;
+
 		loader.load( url, ( buffer ) => {
 
 			this.parse( buffer, onLoad, onError );
