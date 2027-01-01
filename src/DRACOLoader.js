@@ -9,9 +9,7 @@ import {
 	SRGBColorSpace
 } from 'three';
 
-import { Decoder } from './compression/Decode.js';
-import { DecoderBuffer } from './core/DecoderBuffer.js';
-import { EncodedGeometryType } from './compression/config/CompressionShared.js';
+import { decodeMesh, extractAttribute } from './Decoder.js';
 
 const _taskCache = new WeakMap();
 
@@ -162,97 +160,40 @@ class DRACOLoader extends Loader {
 
 	_decodeBuffer( buffer, taskConfig ) {
 
-		const byteArray = new Uint8Array( buffer );
-		const decoderBuffer = new DecoderBuffer();
-		decoderBuffer.init( byteArray, byteArray.length );
-
-		const geometryType = Decoder.getEncodedGeometryType( decoderBuffer );
-
-		if ( geometryType !== EncodedGeometryType.TRIANGULAR_MESH ) {
-
-			throw new Error( 'THREE.DRACOLoader: Unexpected geometry type.' );
-
-		}
-
-		const decoder = new Decoder();
-		const result = decoder.decodeMeshFromBuffer( decoderBuffer );
-
-		if ( ! result.ok ) {
-
-			throw new Error( 'THREE.DRACOLoader: ' + result.message );
-
-		}
-
-		return this._buildGeometry( result.mesh, taskConfig );
-
-	}
-
-	_buildGeometry( dracoGeometry, taskConfig ) {
-
-		const attributeIDs = taskConfig.attributeIDs;
-		const attributeTypes = taskConfig.attributeTypes;
+		const { index, numPoints, attributes } = decodeMesh( new Uint8Array( buffer ) );
+		const { attributeIDs, attributeTypes, useUniqueIDs } = taskConfig;
 
 		const geometry = new BufferGeometry();
-		const numPoints = dracoGeometry.numPoints();
 
-		// Extract requested attributes.
+		for ( const name in attributeIDs ) {
 
-		for ( const attributeName in attributeIDs ) {
+			const OutputArray = _typedArrayMap[ attributeTypes[ name ] ];
+			if ( ! OutputArray ) continue;
 
-			const OutputTypedArray = _typedArrayMap[ attributeTypes[ attributeName ] ];
-			if ( ! OutputTypedArray ) continue;
-
-			let attribute;
-
-			if ( taskConfig.useUniqueIDs ) {
-
-				const uniqueId = attributeIDs[ attributeName ];
-				attribute = dracoGeometry.getAttributeByUniqueId( uniqueId );
-
-			} else {
-
-				const typeEnum = _attributeTypeMap[ attributeIDs[ attributeName ] ];
-				if ( typeEnum === undefined ) continue;
-
-				attribute = dracoGeometry.getNamedAttribute( typeEnum );
-
-			}
-
+			const id = attributeIDs[ name ];
+			const attribute = attributes.find( useUniqueIDs ? ( a ) => a.uniqueId === id : ( a ) => a.type === _attributeTypeMap[ id ] );
 			if ( ! attribute ) continue;
 
-			const itemSize = attribute.numComponents;
-			const array = this._extractAttributeData( dracoGeometry, attribute, numPoints, OutputTypedArray );
+			const array = extractAttribute( attribute, numPoints, OutputArray );
+			const bufferAttribute = new BufferAttribute( array, attribute.itemSize );
 
-			const bufferAttribute = new BufferAttribute( array, itemSize );
-
-			if ( attributeName === 'color' ) {
+			if ( name === 'color' ) {
 
 				this._assignVertexColorSpace( bufferAttribute, taskConfig.vertexColorSpace );
 				bufferAttribute.normalized = ( array instanceof Float32Array ) === false;
 
 			}
 
-			geometry.setAttribute( attributeName, bufferAttribute );
+			geometry.setAttribute( name, bufferAttribute );
 
 		}
 
-		// Extract face indices.
+		// The decoder is done with the indices, so reinterpret them as the
+		// unsigned type three.js requires instead of copying them.
 
-		const numFaces = dracoGeometry.numFaces();
-		const faces = dracoGeometry.faces_;
-		// The decoded mesh is private to this geometry. Keep its index buffer,
-		// reinterpreting signed storage as the unsigned type required by three.
-		const index = new Uint32Array( faces.buffer, faces.byteOffset, numFaces * 3 );
-
-		geometry.setIndex( new BufferAttribute( index, 1 ) );
+		geometry.setIndex( new BufferAttribute( new Uint32Array( index.buffer ), 1 ) );
 
 		return geometry;
-
-	}
-
-	_extractAttributeData( dracoGeometry, attribute, numPoints, OutputTypedArray ) {
-
-		return attribute.extractTo( OutputTypedArray, numPoints );
 
 	}
 

@@ -15,9 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
-import { DecoderBuffer } from '../src/core/DecoderBuffer.js';
-import { Decoder } from '../src/compression/Decode.js';
-import { EncodedGeometryType } from '../src/compression/config/CompressionShared.js';
+import { decodeMesh, extractAttribute } from '../src/Decoder.js';
 
 const require = createRequire(import.meta.url);
 const draco3d = require('draco3d');
@@ -73,16 +71,11 @@ function readSample(name) {
 }
 
 function decodeJS(u8) {
-  const db = new DecoderBuffer();
-  db.init(u8, u8.length);
-  const type = Decoder.getEncodedGeometryType(db);
-  const decoder = new Decoder();
-  if (type === EncodedGeometryType.TRIANGULAR_MESH) {
-    const r = decoder.decodeMeshFromBuffer(db);
-    return { ok: r.ok, msg: r.message, geom: r.mesh, isMesh: true };
+  try {
+    return { ok: true, geom: decodeMesh(u8) };
+  } catch (e) {
+    return { ok: false, msg: e.message, geom: null };
   }
-  const r = decoder.decodePointCloudFromBuffer(db);
-  return { ok: r.ok, msg: r.message, geom: r.pointCloud, isMesh: false };
 }
 
 function decodeWASM(module, decoder, u8) {
@@ -116,22 +109,21 @@ function compare(module, decoder, js, wasm) {
   if (!js.ok) issues.push(`JS decode failed: ${js.msg}`);
   if (!wasm.ok) issues.push('WASM decode failed');
 
-  const jsPts = js.geom ? js.geom.numPoints() : 0;
+  const jsPts = js.geom ? js.geom.numPoints : 0;
   const wPts = wasm.geom.num_points();
-  const jsFaces = js.isMesh && js.geom ? js.geom.numFaces() : 0;
+  const jsFaces = js.geom ? js.geom.index.length / 3 : 0;
   const wFaces = wasm.isMesh ? wasm.geom.num_faces() : 0;
 
-  if (js.isMesh !== wasm.isMesh) issues.push(`geometry type JS=${js.isMesh ? 'mesh' : 'pc'} WASM=${wasm.isMesh ? 'mesh' : 'pc'}`);
   if (jsPts !== wPts) issues.push(`numPoints JS=${jsPts} WASM=${wPts}`);
   if (jsFaces !== wFaces) issues.push(`numFaces JS=${jsFaces} WASM=${wFaces}`);
 
   // Face indices (exact). Only if counts agree.
-  if (wasm.isMesh && js.isMesh && jsFaces === wFaces && wFaces > 0) {
+  if (wasm.isMesh && jsFaces === wFaces && wFaces > 0) {
     const ia = new module.DracoInt32Array();
     let faceMismatch = 0;
     for (let i = 0; i < wFaces && faceMismatch < 4; i++) {
       decoder.GetFaceFromMesh(wasm.geom, i, ia);
-      const f = js.geom.face(i);
+      const f = js.geom.index.subarray(i * 3, i * 3 + 3);
       if (f[0] !== ia.GetValue(0) || f[1] !== ia.GetValue(1) || f[2] !== ia.GetValue(2)) {
         if (faceMismatch === 0) {
           issues.push(`face[${i}] JS=[${f}] WASM=[${ia.GetValue(0)},${ia.GetValue(1)},${ia.GetValue(2)}]`);
@@ -149,25 +141,24 @@ function compare(module, decoder, js, wasm) {
   // The type/num-components assertion below catches any real ordering divergence.
   if (jsPts === wPts && wPts > 0) {
     const numAttr = wasm.geom.num_attributes();
-    if (js.geom.numAttributes() !== numAttr) {
-      issues.push(`numAttributes JS=${js.geom.numAttributes()} WASM=${numAttr}`);
+    if (js.geom.attributes.length !== numAttr) {
+      issues.push(`numAttributes JS=${js.geom.attributes.length} WASM=${numAttr}`);
     }
-    const n = Math.min(numAttr, js.geom.numAttributes());
+    const n = Math.min(numAttr, js.geom.attributes.length);
     for (let a = 0; a < n; a++) {
       const wattr = decoder.GetAttribute(wasm.geom, a);
       const wtype = wattr.attribute_type();
       const nc = wattr.num_components();
-      const jAttr = js.geom.attribute(a);
-      if (jAttr.attributeType !== wtype || jAttr.numComponents !== nc) {
-        issues.push(`attr#${a} mismatch JS(type=${jAttr.attributeType},nc=${jAttr.numComponents}) WASM(type=${wtype},nc=${nc})`);
+      const jAttr = js.geom.attributes[a];
+      if (jAttr.type !== wtype || jAttr.itemSize !== nc) {
+        issues.push(`attr#${a} mismatch JS(type=${jAttr.type},nc=${jAttr.itemSize}) WASM(type=${wtype},nc=${nc})`);
         continue;
       }
       const wf = new module.DracoFloat32Array();
       decoder.GetAttributeFloatForAllPoints(wasm.geom, wattr, wf);
-      // Deferred source attributes materialize through the same typed-array
-      // boundary as DRACOLoader. Float64 preserves the old scalar comparison's
-      // original values without introducing an extra Float32 conversion.
-      const values = jAttr.extractTo(Float64Array, wPts);
+      // Attributes are extracted with the same function as in DRACOLoader. Float64
+      // keeps the original values without an extra Float32 conversion.
+      const values = extractAttribute(jAttr, wPts, Float64Array);
       let mism = 0;       // diffs above FLOAT_EPS (real divergence)
       let exact = 0;      // any non-zero diff (incl. float rounding)
       let firstMism = null;
