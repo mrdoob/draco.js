@@ -10,15 +10,17 @@ JavaScript.
 
 Why a JS port instead of the official WASM build?
 
-- **Small** — ~8 KB gzipped (18 KB minified), vs ~100 KB gzipped for the
-  `draco3d` WASM decoder + glue (~13× smaller).
+- **Small** — ~9 KB gzipped (20 KB minified), vs ~100 KB gzipped for the
+  `draco3d` WASM decoder + glue (~11× smaller).
 - **Simple to ship** — one ES module. No `.wasm` fetch, no worker/glue setup,
   no cross-origin or CSP headaches.
-- **Fast** — on par with the WASM decoder or faster once warmed up, with
-  byte-for-byte identical output.
+- **Doesn't block the page** — meshes decode in workers, which the loader starts
+  from its own code.
+- **Fast** — on par with the WASM decoder once warmed up, with byte-for-byte
+  identical output.
 
 The first decode on a page is where WASM can still be ahead: JavaScript starts
-out unoptimized, so it takes about 0.8–1.5× as long as starting up and running
+out unoptimized, so it takes about 0.7–1.6× as long as starting up and running
 the WASM decoder. The smaller download usually makes up for it, so the model
 often **displays sooner** end-to-end.
 
@@ -60,11 +62,30 @@ It can also load standalone `.drc` files:
 const geometry = await new DRACOLoader().loadAsync( 'model.drc' ); // BufferGeometry
 ```
 
+### Workers
+
+Meshes decode in up to 2 workers. Decoding moves to the main thread where workers
+can't start, for example when a content security policy doesn't allow
+`worker-src blob:`.
+
+```js
+const loader = new DRACOLoader();
+
+loader.preload(); // optional: start a worker before the first model arrives
+loader.setWorkerLimit( 4 ); // optional: 0 decodes on the main thread
+
+loader.dispose(); // stops the workers once they finish their work
+```
+
+Each worker warms up on its own, so raising the limit helps when loading many
+models, but it can slow down the first one.
+
 ## Credits
 
 - Decoder logic is based on [Google Draco](https://github.com/google/draco)
   (Apache-2.0), restructured into a few flat modules: `Reader` (bytes and entropy
-  coding), `Connectivity`, `Traversal`, `Predictions` and `Decoder`.
+  coding), `Connectivity`, `Traversal`, `Predictions` and `Decoder`. `Geometry` and
+  `WorkerPool` run it in workers.
 - `DRACOLoader.js` follows the API of three.js's
   [`DRACOLoader`](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/DRACOLoader.js)
   (MIT) so it drops into `GLTFLoader` unchanged.

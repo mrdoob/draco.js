@@ -1,3 +1,4 @@
+import { asFunction } from './tools/function.js';
 import { mangle } from './tools/mangle.js';
 
 // Bundles the three.js loader (src/DRACOLoader.js) with `three` kept external,
@@ -13,6 +14,7 @@ export default [
   {
     input: 'src/DRACOLoader.js',
     external: ['three'],
+    plugins: [asFunction()],
     output: [
       { file: 'build/DRACOLoader.js', format: 'es', banner },
       { file: 'build/DRACOLoader.min.js', format: 'es', banner, plugins: [mangle()] },

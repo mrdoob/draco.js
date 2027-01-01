@@ -346,10 +346,9 @@ function partsFromData(name, data) {
 
 // Decode a whole model (all primitives) once; returns { ms, geometries }.
 // Primitives are decoded concurrently — the way a real glTF load drives them —
-// so the WASM loader's worker pool can parallelize across them instead of being
-// serialized into back-to-back round-trips. The main-thread JS loader runs them
-// sequentially regardless, so this only affects multi-primitive models, and
-// times the same thing for both: each decodeDracoFile call to its callback.
+// so the worker pools of both loaders can parallelize across them instead of
+// being serialized into back-to-back round-trips. This times the same thing for
+// both: each decodeDracoFile call to its callback.
 async function decodeModel(loader, parts) {
   const t0 = performance.now();
   const geometries = await Promise.all(
