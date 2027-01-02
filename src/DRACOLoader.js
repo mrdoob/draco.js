@@ -9,27 +9,9 @@ import {
 	SRGBColorSpace
 } from 'three';
 
-import { decodeMesh, extractAttribute } from './Decoder.js';
+import { WorkerPool } from './WorkerPool.js';
 
 const _taskCache = new WeakMap();
-
-const _attributeTypeMap = {
-	'POSITION': 0,
-	'NORMAL': 1,
-	'COLOR': 2,
-	'TEX_COORD': 3,
-	'GENERIC': 4
-};
-
-const _typedArrayMap = {
-	'Float32Array': Float32Array,
-	'Int8Array': Int8Array,
-	'Int16Array': Int16Array,
-	'Int32Array': Int32Array,
-	'Uint8Array': Uint8Array,
-	'Uint16Array': Uint16Array,
-	'Uint32Array': Uint32Array
-};
 
 class DRACOLoader extends Loader {
 
@@ -51,6 +33,8 @@ class DRACOLoader extends Loader {
 			uv: 'Float32Array'
 		};
 
+		this.workerPool = new WorkerPool();
+
 	}
 
 	setDecoderPath() {
@@ -65,7 +49,10 @@ class DRACOLoader extends Loader {
 
 	}
 
-	setWorkerLimit() {
+	// Use 0 to decode on the main thread.
+	setWorkerLimit( limit ) {
+
+		this.workerPool.limit = limit;
 
 		return this;
 
@@ -116,87 +103,38 @@ class DRACOLoader extends Loader {
 
 		const taskKey = JSON.stringify( taskConfig );
 
-		if ( _taskCache.has( buffer ) ) {
+		const cachedTask = _taskCache.get( buffer );
+		if ( cachedTask !== undefined && cachedTask.key === taskKey ) return cachedTask.promise;
 
-			const cachedTask = _taskCache.get( buffer );
+		const promise = this.workerPool.decode( buffer, taskConfig )
+			.then( ( data ) => this._createGeometry( data, taskConfig ) );
 
-			if ( cachedTask.key === taskKey ) {
+		_taskCache.set( buffer, { key: taskKey, promise } );
 
-				return cachedTask.promise;
-
-			} else if ( buffer.byteLength === 0 ) {
-
-				throw new Error(
-
-					'THREE.DRACOLoader: Unable to re-decode a buffer with different ' +
-					'settings. Buffer has already been transferred.'
-
-				);
-
-			}
-
-		}
-
-		const geometryPending = new Promise( ( resolve, reject ) => {
-
-			try {
-
-				const geometry = this._decodeBuffer( buffer, taskConfig );
-				resolve( geometry );
-
-			} catch ( e ) {
-
-				reject( e );
-
-			}
-
-		} );
-
-		_taskCache.set( buffer, {
-
-			key: taskKey,
-			promise: geometryPending
-
-		} );
-
-		return geometryPending;
+		return promise;
 
 	}
 
-	_decodeBuffer( buffer, taskConfig ) {
-
-		const { index, numPoints, attributes } = decodeMesh( new Uint8Array( buffer ) );
-		const { attributeIDs, attributeTypes, useUniqueIDs } = taskConfig;
+	_createGeometry( { index, attributes }, taskConfig ) {
 
 		const geometry = new BufferGeometry();
 
-		for ( const name in attributeIDs ) {
+		for ( const { name, array, itemSize } of attributes ) {
 
-			const OutputArray = _typedArrayMap[ attributeTypes[ name ] ];
-			if ( ! OutputArray ) continue;
-
-			const id = attributeIDs[ name ];
-			const attribute = attributes.find( useUniqueIDs ? ( a ) => a.uniqueId === id : ( a ) => a.type === _attributeTypeMap[ id ] );
-			if ( ! attribute ) continue;
-
-			const array = extractAttribute( attribute, numPoints, OutputArray );
-			const bufferAttribute = new BufferAttribute( array, attribute.itemSize );
+			const attribute = new BufferAttribute( array, itemSize );
 
 			if ( name === 'color' ) {
 
-				this._assignVertexColorSpace( bufferAttribute, taskConfig.vertexColorSpace );
-				bufferAttribute.normalized = ( array instanceof Float32Array ) === false;
+				this._assignVertexColorSpace( attribute, taskConfig.vertexColorSpace );
+				attribute.normalized = ( array instanceof Float32Array ) === false;
 
 			}
 
-			geometry.setAttribute( name, bufferAttribute );
+			geometry.setAttribute( name, attribute );
 
 		}
 
-		// The decoder is done with the indices, so reinterpret them as the
-		// unsigned type three.js requires instead of copying them.
-
-		geometry.setIndex( new BufferAttribute( new Uint32Array( index.buffer ), 1 ) );
+		geometry.setIndex( new BufferAttribute( index, 1 ) );
 
 		return geometry;
 
@@ -218,13 +156,18 @@ class DRACOLoader extends Loader {
 
 	}
 
+	// Starts a worker ahead of time.
 	preload() {
+
+		if ( this.workerPool.threads.length === 0 ) this.workerPool.getThread();
 
 		return this;
 
 	}
 
 	dispose() {
+
+		this.workerPool.dispose();
 
 		return this;
 
