@@ -1,22 +1,36 @@
 {
-  "name": "draco.js",
+  "name": "@mrdoob/draco.js",
+  "version": "0.1.0",
   "description": "A pure-JavaScript Draco mesh loader for three.js.",
   "homepage": "https://mrdoob.github.io/draco.js/",
   "repository": { "type": "git", "url": "git+https://github.com/mrdoob/draco.js.git" },
   "license": "MIT",
+  "author": "mrdoob",
+  "keywords": ["draco", "three", "three.js", "loader", "gltf", "mesh", "compression"],
   "type": "module",
+  "main": "./build/DRACOLoader.js",
+  "module": "./build/DRACOLoader.js",
+  "exports": {
+    ".": "./build/DRACOLoader.js",
+    "./build/*": "./build/*"
+  },
+  "files": ["build"],
+  "sideEffects": false,
+  "publishConfig": { "access": "public" },
   "scripts": {
     "build": "rollup -c",
     "bench": "node tools/bench.mjs",
     "verify": "node tools/verify-wasm.mjs && node tools/verify-types.mjs",
-    "start": "npx http-server -p 8080 -c-1"
+    "start": "npx http-server -p 8080 -c-1",
+    "prepublishOnly": "npm run build && npm run verify"
   },
-  "dependencies": {
-    "draco3d": "^1.5.7",
-    "three": "^0.188.0"
+  "peerDependencies": {
+    "three": ">=0.177.0"
   },
   "devDependencies": {
+    "draco3d": "^1.5.7",
     "rollup": "^4.61.0",
-    "terser": "^5.48.0"
+    "terser": "^5.48.0",
+    "three": "^0.188.0"
   }
 }
