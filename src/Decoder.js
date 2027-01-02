@@ -7,11 +7,10 @@ import { decodeMultiParallelogram, decodeNormals, decodeParallelogram, decodeTex
 import { Reader, decodeSymbols, fail, openBits } from './Reader.js';
 import { traverse } from './Traversal.js';
 
-// Draco data types. 64 bit integers (7, 8) and booleans (11) have no array: they
-// are skipped and read as zeros.
-const INT8 = 1, UINT32 = 6, FLOAT32 = 9;
+// Draco data types.
+const INT8 = 1, UINT32 = 6, INT64 = 7, UINT64 = 8, FLOAT32 = 9, BOOL = 11;
 
-const _arrays = [ , Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, , , Float32Array, Float64Array ];
+const _arrays = [ , Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, BigInt64Array, BigUint64Array, Float32Array, Float64Array, Uint8Array ];
 const _sizes = [ , 1, 1, 2, 2, 4, 4, 8, 8, 4, 8, 1 ];
 
 const fround = Math.fround;
@@ -126,8 +125,8 @@ export function decodeMesh( data ) {
 
 				const size = count * attribute.itemSize * _sizes[ attribute.dataType ];
 				const start = reader.skip( size );
-				const ArrayType = _arrays[ attribute.dataType ];
-				if ( ArrayType ) attribute.values = new ArrayType( data.slice( start, start + size ).buffer );
+				attribute.values = new _arrays[ attribute.dataType ]( data.slice( start, start + size ).buffer );
+				if ( attribute.dataType === INT64 || attribute.dataType === UINT64 ) attribute.values = Float64Array.from( attribute.values, Number );
 
 			} else {
 
@@ -309,19 +308,17 @@ function toSigned( values ) {
 // math is rounded to 32 bit floats at every step to match the reference decoder.
 export function extractAttribute( attribute, numPoints, OutputArray ) {
 
-	const isFloat = attribute.dataType >= FLOAT32;
+	const { dataType } = attribute;
+	const isFloat = dataType >= FLOAT32;
 
-	if ( attribute.isNormalized === false || isFloat === ( OutputArray === Float32Array ) ) return extract( attribute, numPoints, OutputArray );
+	if ( attribute.isNormalized === false || dataType === BOOL || isFloat === ( OutputArray === Float32Array ) ) return extract( attribute, numPoints, OutputArray );
 
 	// The integers of normalized attributes stand for the range 0 to 1, or -1 to 1
 	// if they are signed, so they are scaled when they are converted from or to floats.
 
 	const values = extract( attribute, numPoints, Float32Array );
-	const IntegerArray = isFloat ? OutputArray : _arrays[ attribute.dataType ];
-	if ( IntegerArray === undefined ) return values;
-
-	const bits = IntegerArray.BYTES_PER_ELEMENT * 8;
-	const maxValue = 2 ** ( new IntegerArray( [ - 1 ] )[ 0 ] < 0 ? bits - 1 : bits ) - 1;
+	const integerType = isFloat ? _arrays.indexOf( OutputArray ) : dataType;
+	const maxValue = 2 ** ( _sizes[ integerType ] * 8 - integerType % 2 ) - 1; // signed types are odd
 
 	if ( isFloat === false ) {
 
@@ -344,7 +341,6 @@ function extract( attribute, numPoints, OutputArray ) {
 	const output = new OutputArray( numPoints * itemSize );
 
 	let values = attribute.values;
-	if ( values === null ) return output;
 
 	// Integers wrap to their original type before they are converted.
 	if ( encoding === 1 ) values = new _arrays[ attribute.dataType ]( values );

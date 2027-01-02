@@ -2,7 +2,7 @@
  * Draco.js — pure-JavaScript Draco decoder for three.js.
  * https://mrdoob.github.io/draco.js/  @license MIT
  */
-import { Loader, FileLoader, SRGBColorSpace, LinearSRGBColorSpace, BufferGeometry, BufferAttribute, Color, ColorManagement } from 'three';
+import { Loader, FileLoader, SRGBColorSpace, LinearSRGBColorSpace, BufferGeometry, BufferAttribute, InterleavedBufferAttribute, InterleavedBuffer, Color, ColorManagement } from 'three';
 
 function createDecoder () {
 
@@ -943,7 +943,7 @@ function createDecoder () {
 
 				const value = index[ i ];
 				last += value & 1 ? - ( value >>> 1 ) : value >>> 1;
-				if ( last < 0 ) fail();
+				if ( last < 0 || last >= numPoints ) fail();
 				index[ i ] = last;
 
 			}
@@ -958,6 +958,7 @@ function createDecoder () {
 					: numPoints < 65536 ? reader.u16()
 						: numPoints < 2097152 ? reader.varint()
 							: reader.i32();
+				if ( index[ i ] >= numPoints ) fail();
 
 			}
 
@@ -974,11 +975,12 @@ function createDecoder () {
 	// Sums of up to three products below this stay under 2^53, and so are exact.
 	const MAX_EXACT = 2 ** 51;
 
-	// Adds a correction to a predicted value, wrapping around the value range.
+	// Adds a correction to a predicted value, wrapping around the value range. The
+	// sum can be larger than 32 bits.
 	function unwrap( prediction, correction, range ) {
 
 		const min = range.min, max = range.max;
-		const value = ( prediction > max ? max : prediction < min ? min : prediction ) + correction | 0;
+		const value = ( prediction > max ? max : prediction < min ? min : prediction ) + correction;
 		return value > max ? value - range.size : value < min ? value + range.size : value;
 
 	}
@@ -1029,7 +1031,7 @@ function createDecoder () {
 			for ( const end = i + n; i < end; i ++ ) {
 
 				let value = values[ a ++ ] + values[ b ++ ] - values[ c ++ ] | 0;
-				value = ( value > max ? max : value < min ? min : value ) + values[ i ] | 0;
+				value = ( value > max ? max : value < min ? min : value ) + values[ i ];
 				values[ i ] = value > max ? value - size : value < min ? value + size : value;
 
 			}
@@ -1191,18 +1193,19 @@ function createDecoder () {
 					const side = orientations[ -- numOrientations ] === 1 ? 1 : -1;
 
 					const dot = ex * tx + ey * ty + ez * tz;
-					const maxFactor = Math.max( tx * tx + ty * ty + tz * tz, Math.abs( u ), Math.abs( v ) );
+					const length2 = tx * tx + ty * ty + tz * tz;
+					const maxFactor = Math.max( length2, Math.abs( u ), Math.abs( v ) );
 					const maxDelta = Math.max( Math.abs( du ), Math.abs( dv ), Math.abs( ex ), Math.abs( ey ), Math.abs( ez ) );
 
-					if ( maxFactor * edge2 < MAX_EXACT && Math.abs( dot ) * maxDelta < MAX_EXACT ) {
+					if ( maxFactor * edge2 < MAX_EXACT && Math.sqrt( length2 * edge2 ) * maxDelta < MAX_EXACT ) {
 
 						const dx = tx - Math.trunc( dot * ex / edge2 );
 						const dy = ty - Math.trunc( dot * ey / edge2 );
 						const dz = tz - Math.trunc( dot * ez / edge2 );
 						const height = side * Math.floor( Math.sqrt( ( dx * dx + dy * dy + dz * dz ) * edge2 ) );
 
-						u = Math.trunc( ( u * edge2 + dot * du + dv * height ) / edge2 );
-						v = Math.trunc( ( v * edge2 + dot * dv - du * height ) / edge2 );
+						u = ( u * edge2 + dot * du + dv * height ) / edge2 | 0;
+						v = ( v * edge2 + dot * dv - du * height ) / edge2 | 0;
 
 					} else {
 
@@ -1281,8 +1284,8 @@ function createDecoder () {
 
 				} else {
 
-					x = x * center / sum | 0;
-					y = y * center / sum | 0;
+					x = scale( x, center, sum );
+					y = scale( y, center, sum );
 					const rest = center - Math.abs( x ) - Math.abs( y );
 					z = z >= 0 ? rest : 0 - rest;
 
@@ -1375,6 +1378,21 @@ function createDecoder () {
 			values[ i + 1 ] = t + center;
 
 		}
+
+	}
+
+	// Returns x * center / sum, rounded towards zero. The product can be too large to
+	// be exact, so the quotient is corrected with the remainder, which fits in 32 bits.
+	function scale( x, center, sum ) {
+
+		const a = Math.abs( x );
+		let quotient = a * center / sum | 0;
+		const remainder = Math.imul( a, center ) - Math.imul( quotient, sum ) | 0;
+
+		if ( remainder >= sum ) quotient ++;
+		else if ( remainder < 0 ) quotient --;
+
+		return x < 0 ? 0 - quotient : quotient;
 
 	}
 
@@ -1657,11 +1675,10 @@ function createDecoder () {
 	// Based on Google Draco (Apache-2.0), https://github.com/google/draco
 
 
-	// Draco data types. 64 bit integers (7, 8) and booleans (11) have no array: they
-	// are skipped and read as zeros.
-	const INT8 = 1, UINT32 = 6, FLOAT32 = 9;
+	// Draco data types.
+	const INT8 = 1, UINT32 = 6, INT64 = 7, UINT64 = 8, FLOAT32 = 9, BOOL = 11;
 
-	const _arrays = [ , Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, , , Float32Array, Float64Array ];
+	const _arrays = [ , Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, BigInt64Array, BigUint64Array, Float32Array, Float64Array, Uint8Array ];
 	const _sizes = [ , 1, 1, 2, 2, 4, 4, 8, 8, 4, 8, 1 ];
 
 	const fround = Math.fround;
@@ -1776,8 +1793,8 @@ function createDecoder () {
 
 					const size = count * attribute.itemSize * _sizes[ attribute.dataType ];
 					const start = reader.skip( size );
-					const ArrayType = _arrays[ attribute.dataType ];
-					if ( ArrayType ) attribute.values = new ArrayType( data.slice( start, start + size ).buffer );
+					attribute.values = new _arrays[ attribute.dataType ]( data.slice( start, start + size ).buffer );
+					if ( attribute.dataType === INT64 || attribute.dataType === UINT64 ) attribute.values = Float64Array.from( attribute.values, Number );
 
 				} else {
 
@@ -1959,19 +1976,17 @@ function createDecoder () {
 	// math is rounded to 32 bit floats at every step to match the reference decoder.
 	function extractAttribute( attribute, numPoints, OutputArray ) {
 
-		const isFloat = attribute.dataType >= FLOAT32;
+		const { dataType } = attribute;
+		const isFloat = dataType >= FLOAT32;
 
-		if ( attribute.isNormalized === false || isFloat === ( OutputArray === Float32Array ) ) return extract( attribute, numPoints, OutputArray );
+		if ( attribute.isNormalized === false || dataType === BOOL || isFloat === ( OutputArray === Float32Array ) ) return extract( attribute, numPoints, OutputArray );
 
 		// The integers of normalized attributes stand for the range 0 to 1, or -1 to 1
 		// if they are signed, so they are scaled when they are converted from or to floats.
 
 		const values = extract( attribute, numPoints, Float32Array );
-		const IntegerArray = isFloat ? OutputArray : _arrays[ attribute.dataType ];
-		if ( IntegerArray === undefined ) return values;
-
-		const bits = IntegerArray.BYTES_PER_ELEMENT * 8;
-		const maxValue = 2 ** ( new IntegerArray( [ -1 ] )[ 0 ] < 0 ? bits - 1 : bits ) - 1;
+		const integerType = isFloat ? _arrays.indexOf( OutputArray ) : dataType;
+		const maxValue = 2 ** ( _sizes[ integerType ] * 8 - integerType % 2 ) - 1; // signed types are odd
 
 		if ( isFloat === false ) {
 
@@ -1994,7 +2009,6 @@ function createDecoder () {
 		const output = new OutputArray( numPoints * itemSize );
 
 		let values = attribute.values;
-		if ( values === null ) return output;
 
 		// Integers wrap to their original type before they are converted.
 		if ( encoding === 1 ) values = new _arrays[ attribute.dataType ]( values );
@@ -2067,7 +2081,7 @@ function createDecoder () {
 		'GENERIC': 4
 	};
 
-	// Returns { index, attributes: [ { name, array, itemSize } ] }.
+	// Returns { index, attributes: [ { name, array, itemSize, stride } ] }.
 	function decodeBuffer( buffer, { attributeIDs, attributeTypes, useUniqueIDs } ) {
 
 		const mesh = decodeMesh( new Uint8Array( buffer ) );
@@ -2082,11 +2096,14 @@ function createDecoder () {
 			const attribute = mesh.attributes.find( useUniqueIDs ? ( a ) => a.uniqueId === id : ( a ) => a.type === _attributeTypes[ id ] );
 			if ( ! attribute ) continue;
 
-			attributes.push( {
-				name,
-				array: extractAttribute( attribute, mesh.numPoints, OutputArray ),
-				itemSize: attribute.itemSize
-			} );
+			// WebGPU needs every item to start at a multiple of 4 bytes.
+
+			const { itemSize } = attribute;
+			const unit = Math.max( 4 / OutputArray.BYTES_PER_ELEMENT, 1 );
+			const stride = Math.ceil( itemSize / unit ) * unit;
+			const array = extractAttribute( attribute, mesh.numPoints, OutputArray );
+
+			attributes.push( { name, array: stride > itemSize ? pad( array, itemSize, stride ) : array, itemSize, stride } );
 
 		}
 
@@ -2094,6 +2111,20 @@ function createDecoder () {
 		// type three.js requires instead of copying them.
 
 		return { index: new Uint32Array( mesh.index.buffer ), attributes };
+
+	}
+
+	function pad( array, itemSize, stride ) {
+
+		const output = new array.constructor( array.length / itemSize * stride );
+
+		for ( let i = 0, o = 0; i < array.length; o += stride - itemSize ) {
+
+			for ( let k = 0; k < itemSize; k ++ ) output[ o ++ ] = array[ i ++ ];
+
+		}
+
+		return output;
 
 	}
 
@@ -2369,9 +2400,11 @@ class DRACOLoader extends Loader {
 
 		const geometry = new BufferGeometry();
 
-		for ( const { name, array, itemSize } of attributes ) {
+		for ( const { name, array, itemSize, stride } of attributes ) {
 
-			const attribute = new BufferAttribute( array, itemSize );
+			const attribute = stride === itemSize
+				? new BufferAttribute( array, itemSize )
+				: new InterleavedBufferAttribute( new InterleavedBuffer( array, stride ), itemSize, 0 );
 
 			if ( name === 'color' ) {
 

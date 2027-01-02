@@ -7,11 +7,12 @@ import { fail } from './Reader.js';
 // Sums of up to three products below this stay under 2^53, and so are exact.
 const MAX_EXACT = 2 ** 51;
 
-// Adds a correction to a predicted value, wrapping around the value range.
+// Adds a correction to a predicted value, wrapping around the value range. The
+// sum can be larger than 32 bits.
 function unwrap( prediction, correction, range ) {
 
 	const min = range.min, max = range.max;
-	const value = ( prediction > max ? max : prediction < min ? min : prediction ) + correction | 0;
+	const value = ( prediction > max ? max : prediction < min ? min : prediction ) + correction;
 	return value > max ? value - range.size : value < min ? value + range.size : value;
 
 }
@@ -62,7 +63,7 @@ export function decodeParallelogram( values, n, range, mesh ) {
 		for ( const end = i + n; i < end; i ++ ) {
 
 			let value = values[ a ++ ] + values[ b ++ ] - values[ c ++ ] | 0;
-			value = ( value > max ? max : value < min ? min : value ) + values[ i ] | 0;
+			value = ( value > max ? max : value < min ? min : value ) + values[ i ];
 			values[ i ] = value > max ? value - size : value < min ? value + size : value;
 
 		}
@@ -224,18 +225,19 @@ export function decodeTexCoords( values, range, mesh, orientations ) {
 				const side = orientations[ -- numOrientations ] === 1 ? 1 : - 1;
 
 				const dot = ex * tx + ey * ty + ez * tz;
-				const maxFactor = Math.max( tx * tx + ty * ty + tz * tz, Math.abs( u ), Math.abs( v ) );
+				const length2 = tx * tx + ty * ty + tz * tz;
+				const maxFactor = Math.max( length2, Math.abs( u ), Math.abs( v ) );
 				const maxDelta = Math.max( Math.abs( du ), Math.abs( dv ), Math.abs( ex ), Math.abs( ey ), Math.abs( ez ) );
 
-				if ( maxFactor * edge2 < MAX_EXACT && Math.abs( dot ) * maxDelta < MAX_EXACT ) {
+				if ( maxFactor * edge2 < MAX_EXACT && Math.sqrt( length2 * edge2 ) * maxDelta < MAX_EXACT ) {
 
 					const dx = tx - Math.trunc( dot * ex / edge2 );
 					const dy = ty - Math.trunc( dot * ey / edge2 );
 					const dz = tz - Math.trunc( dot * ez / edge2 );
 					const height = side * Math.floor( Math.sqrt( ( dx * dx + dy * dy + dz * dz ) * edge2 ) );
 
-					u = Math.trunc( ( u * edge2 + dot * du + dv * height ) / edge2 );
-					v = Math.trunc( ( v * edge2 + dot * dv - du * height ) / edge2 );
+					u = ( u * edge2 + dot * du + dv * height ) / edge2 | 0;
+					v = ( v * edge2 + dot * dv - du * height ) / edge2 | 0;
 
 				} else {
 
@@ -314,8 +316,8 @@ export function decodeNormals( values, center, mesh, flips ) {
 
 			} else {
 
-				x = x * center / sum | 0;
-				y = y * center / sum | 0;
+				x = scale( x, center, sum );
+				y = scale( y, center, sum );
 				const rest = center - Math.abs( x ) - Math.abs( y );
 				z = z >= 0 ? rest : 0 - rest;
 
@@ -408,6 +410,21 @@ export function decodeNormals( values, center, mesh, flips ) {
 		values[ i + 1 ] = t + center;
 
 	}
+
+}
+
+// Returns x * center / sum, rounded towards zero. The product can be too large to
+// be exact, so the quotient is corrected with the remainder, which fits in 32 bits.
+function scale( x, center, sum ) {
+
+	const a = Math.abs( x );
+	let quotient = a * center / sum | 0;
+	const remainder = Math.imul( a, center ) - Math.imul( quotient, sum ) | 0;
+
+	if ( remainder >= sum ) quotient ++;
+	else if ( remainder < 0 ) quotient --;
+
+	return x < 0 ? 0 - quotient : quotient;
 
 }
 

@@ -4,6 +4,8 @@ import {
 	Color,
 	ColorManagement,
 	FileLoader,
+	InterleavedBuffer,
+	InterleavedBufferAttribute,
 	Loader,
 	LinearSRGBColorSpace,
 	SRGBColorSpace
@@ -119,9 +121,11 @@ class DRACOLoader extends Loader {
 
 		const geometry = new BufferGeometry();
 
-		for ( const { name, array, itemSize } of attributes ) {
+		for ( const { name, array, itemSize, stride } of attributes ) {
 
-			const attribute = new BufferAttribute( array, itemSize );
+			const attribute = stride === itemSize
+				? new BufferAttribute( array, itemSize )
+				: new InterleavedBufferAttribute( new InterleavedBuffer( array, stride ), itemSize, 0 );
 
 			if ( name === 'color' ) {
 
