@@ -20,7 +20,7 @@
   "scripts": {
     "build": "rollup -c",
     "bench": "node tools/bench.mjs",
-    "verify": "node tools/verify-wasm.mjs && node tools/verify-types.mjs",
+    "verify": "node tools/verify-wasm.mjs && node tools/verify-types.mjs && node tools/verify-random.mjs",
     "start": "npx http-server -p 8080 -c-1",
     "prepublishOnly": "npm run build && npm run verify"
   },
@@ -28,7 +28,7 @@
     "three": ">=0.177.0"
   },
   "devDependencies": {
-    "draco3d": "^1.5.7",
+    "draco3d": "^1.5.9",
     "rollup": "^4.61.0",
     "terser": "^5.48.0",
     "three": "^0.188.0"

@@ -658,7 +658,7 @@ export function decodeSequential( reader ) {
 
 			const value = index[ i ];
 			last += value & 1 ? - ( value >>> 1 ) : value >>> 1;
-			if ( last < 0 ) fail();
+			if ( last < 0 || last >= numPoints ) fail();
 			index[ i ] = last;
 
 		}
@@ -673,6 +673,7 @@ export function decodeSequential( reader ) {
 				: numPoints < 65536 ? reader.u16()
 					: numPoints < 2097152 ? reader.varint()
 						: reader.i32();
+			if ( index[ i ] >= numPoints ) fail();
 
 		}
 
