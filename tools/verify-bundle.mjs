@@ -12,10 +12,16 @@
 // samples (same extraction as tools/bench.mjs) through both bundles' public
 // DRACOLoader.decodeGeometry API and compares a hash of the resulting
 // three.js BufferGeometry (index + every attribute array).
+//
+// Node has no web workers, so both bundles decode on the main thread there. The
+// minified one then decodes again in a stand-in for them, which runs the worker's
+// source in a separate context, to check that it doesn't need anything else.
 
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import vm from 'vm';
+import { resolveObjectURL } from 'buffer';
 import { fileURLToPath } from 'url';
 import { DRACOLoader as ReadableLoader } from '../build/DRACOLoader.js';
 import { DRACOLoader as MinLoader } from '../build/DRACOLoader.min.js';
@@ -97,18 +103,47 @@ async function decodeAll(LoaderClass, buffers) {
   return hashes;
 }
 
+class FakeWorker {
+  static count = 0;
+
+  constructor(url) {
+    FakeWorker.count++;
+    const self = {
+      postMessage: (data, transfer) => this.onmessage({ data: structuredClone(data, { transfer }) }),
+    };
+    this.ready = resolveObjectURL(url).text().then((code) => {
+      vm.runInNewContext(code, { self });
+      return self;
+    });
+  }
+
+  postMessage(data) {
+    const copy = structuredClone(data);
+    this.ready.then((self) => self.onmessage({ data: copy }));
+  }
+
+  terminate() {}
+}
+
 let anyFail = false;
 for (const name of SAMPLES) {
   const buffers = readSample(name);
   const readable = await decodeAll(ReadableLoader, buffers);
   const min = await decodeAll(MinLoader, buffers);
-  const ok = readable.length === min.length && readable.every((hsh, i) => hsh === min[i]);
+
+  globalThis.Worker = FakeWorker;
+  FakeWorker.count = 0;
+  const worker = await decodeAll(MinLoader, buffers.map((b) => b.slice())); // copies, as results are cached
+  delete globalThis.Worker;
+
+  const ok = FakeWorker.count > 0 && readable.length === min.length &&
+    readable.every((hsh, i) => hsh === min[i] && hsh === worker[i]);
   if (!ok) anyFail = true;
-  console.log(`${ok ? 'OK    ' : 'FAIL  '}${name.padEnd(24)} R:${readable[0].slice(0, 8)} M:${min[0].slice(0, 8)}`);
+  console.log(`${ok ? 'OK    ' : 'FAIL  '}${name.padEnd(24)} R:${readable[0].slice(0, 8)} M:${min[0].slice(0, 8)} W:${worker[0].slice(0, 8)}`);
 }
 
 if (anyFail) {
   console.error('\n*** Minified bundle decodes DIFFERENTLY from readable bundle ***');
   process.exit(1);
 }
-console.log('\nMinified bundle matches readable bundle on every sample.');
+console.log('\nMinified bundle matches readable bundle on every sample, also in workers.');

@@ -11,16 +11,6 @@ const _attributeTypes = {
 	'GENERIC': 4
 };
 
-const _arrayTypes = {
-	'Float32Array': Float32Array,
-	'Int8Array': Int8Array,
-	'Int16Array': Int16Array,
-	'Int32Array': Int32Array,
-	'Uint8Array': Uint8Array,
-	'Uint16Array': Uint16Array,
-	'Uint32Array': Uint32Array
-};
-
 // Returns { index, attributes: [ { name, array, itemSize } ] }.
 export function decodeBuffer( buffer, { attributeIDs, attributeTypes, useUniqueIDs } ) {
 
@@ -29,7 +19,7 @@ export function decodeBuffer( buffer, { attributeIDs, attributeTypes, useUniqueI
 
 	for ( const name in attributeIDs ) {
 
-		const OutputArray = _arrayTypes[ attributeTypes[ name ] ];
+		const OutputArray = globalThis[ attributeTypes[ name ] ];
 		if ( ! OutputArray ) continue;
 
 		const id = attributeIDs[ name ];
