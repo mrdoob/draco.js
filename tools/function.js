@@ -29,7 +29,7 @@ export function asFunction() {
       if (output.length !== 1 || !exports.test(output[0].code)) this.error(`can't wrap ${id}`);
       const code = output[0].code.replace(exports, 'return $1;').replace(/^(?=.)/gm, '\t');
 
-      return `export default function createDecoder() {\n\n${code}\n}\n`;
+      return `export default function () {\n\n${code}\n}\n`;
     },
   };
 }
