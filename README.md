@@ -40,6 +40,26 @@ Not implemented:
 - **Metadata content** — geometry metadata is parsed (so metadata-bearing files
   still decode correctly) but is not surfaced on the returned geometry.
 
+## Installation
+
+```sh
+npm install @mrdoob/draco.js
+```
+
+Or without a build step, next to `three` in an import map:
+
+```html
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
+    "@mrdoob/draco.js": "https://cdn.jsdelivr.net/npm/@mrdoob/draco.js@0.1.0/build/DRACOLoader.min.js"
+  }
+}
+</script>
+```
+
 ## Usage
 
 `DRACOLoader` is a drop-in replacement for three.js's own `DRACOLoader` — plug it
@@ -48,7 +68,7 @@ into `GLTFLoader` the usual way. There's no decoder path or WASM to configure
 
 ```js
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from './build/DRACOLoader.js';
+import { DRACOLoader } from '@mrdoob/draco.js';
 
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader( new DRACOLoader() );
